@@ -1,0 +1,185 @@
+\documentclass[UTF8, a4paper, zihao=-4]{ctexart}
+
+% ==================== 基础学术排版宏包 ====================
+\usepackage[top=2.3cm, bottom=2.3cm, left=2.4cm, right=2.4cm]{geometry}
+\usepackage{amsmath, amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, shapes.geometric}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+
+% ==================== 版式与标题微调 ====================
+\linespread{1.32}
+\setlength{\parskip}{0.2em}
+\captionsetup{font=small, labelfont=bf, labelsep=space}
+\ctexset{
+    section = {
+        format = \large\bfseries\raggedright,
+        beforeskip = 1.1ex plus 0.3ex minus 0.2ex,
+        afterskip = 0.7ex plus 0.2ex
+    },
+    subsection = {
+        format = \normalsize\bfseries\raggedright,
+        beforeskip = 0.8ex plus 0.2ex minus 0.1ex,
+        afterskip = 0.4ex plus 0.1ex
+    }
+}
+
+% ==================== 论文元信息（提交前请替换为个人真实信息） ====================
+\title{\vspace{-1.2cm}\textbf{\LARGE 从“算得快”到“算得妙”与“算得爽”}\\[0.35em]
+\Large ——基于计算思维看大模型时代的算力瓶颈与系统破局}
+\author{姓名：\underline{\hspace{2.2cm}} \quad 学号：\underline{\hspace{2.8cm}} \\[0.25em]
+{\small 中国科学技术大学 \quad 《计算机导论》课程报告（任课教师：孙广中 教授）}}
+\date{2026年12月}
+
+\begin{document}
+
+\maketitle
+\vspace{-0.6cm}
+
+\begin{abstract}
+\noindent 近年来，以大语言模型（Large Language Models, LLMs）为代表的新一代人工智能技术取得了突破性进展，推动计算机科学经典的“图灵问题”迈入新阶段，但同时也引发了底层算力需求的指数级膨胀。单纯依赖芯片制程微缩与硬件规模堆叠来追求“算得快”，正面临后摩尔时代物理功耗极限与冯·诺依曼体系结构“内存墙”的双重制约。本文立足《计算机导论》课程所讲授的计算思维体系，从异构并行体系结构的权衡出发，借助阿姆达尔定律定量剖析大模型自回归推理中的访存瓶颈，进而从低比特近似编码、稀疏分治架构以及存储局部性与集群流水线协同三个维度，深入阐述现代计算机科学如何跨越软硬件边界，实现从自动执行的“算得快”向构造精巧的“算得妙”与系统无缝衔接的“算得爽”演进。
+
+\vspace{0.4em}
+\noindent\textbf{关键词：}计算思维；大语言模型；并行计算；冯·诺依曼瓶颈；阿姆达尔定律；软硬协同
+\end{abstract}
+
+\section{引言：当“图灵问题”叩响“巴贝奇问题”之门}
+
+当代计算机科学的发展始终围绕着三个根本性问题展开：一是英国科学家查尔斯·巴贝奇（Charles Babbage）提出的“巴贝奇问题”，即如何构造有效的计算系统；二是万尼瓦尔·布什（Vannevar Bush）提出的“布什问题”，即人、计算机与信息如何高效互联；三是艾伦·图灵（Alan Turing）提出的“图灵问题”，即如何利用计算机求解问题并最终产生智能\cite{xu2013}。近年来，随着 ChatGPT、DeepSeek 等千亿级参数大语言模型的涌现，计算机在自然语言理解、代码编写、复杂数理推演等认知任务中展现出令人惊叹的泛化能力，使得“图灵问题”的研究迎来了前所未有的高潮。
+
+然而，若拨开拟人化交互的表象、随时回到计算机科学的本源审视，大语言模型的一切“智能涌现”在底层物理实现上依然是“通过操作数字符号变换信息的过程”\cite{xu2013}。当模型参数规模从早期的百万级跃升至百亿乃至数千亿级时，单次训练所需的浮点运算量已突破 $10^{25}$ 量级，日常服务数亿用户的推理请求更是对底层基础设施构成了严峻考验。这恰恰印证了消费者计算与科学计算之间的“反向滴漏效应”：面向大众的智能应用需求，正在强力倒逼底层超级计算与体系结构的革新——换言之，“图灵问题”的每一次跨越，都必须再次叩响“巴贝奇问题”的大门。
+
+周以真（Jeannette M. Wing）指出，计算思维的本质是“抽象（Abstraction）”与“自动化（Automation）”\cite{wing2006}；我国高性能计算奠基人陈国良院士亦强调，计算思维是运用计算机科学基础概念求解复杂问题、设计宏大系统的核心方法论\cite{chen2013}。在本课程总结的“对计算思维的十种理解”框架下，电子计算机首先凭借自动执行实现了\textbf{“算得快”}；但面对大模型时代的算力高墙，仅靠硬件堆叠已难以为继，唯有融合构造性与复杂度层面的\textbf{“算得妙”}，以及抽象化、模块化与无缝衔接层面的\textbf{“算得爽”}，方能实现真正的系统级破局。
+
+\section{体系结构的权衡：从通用串行 CPU 到专用并行加速器}
+
+要理解大模型的算力需求，首先需明确其计算过程的核心特征。在基于 Transformer 架构\cite{vaswani2017}的大语言模型中，输入的自然语言词元（Token）首先被映射为高维实数向量，随后依次穿过数十乃至上百个网络层。在这一过程中，无论是自注意力机制（Self-Attention）中的查询、键、值投影，还是前馈神经网络（FFN）中的特征变换，90\% 以上的底层运算均归结为大规模通用矩阵乘法（General Matrix Multiply, GEMM）：
+\begin{equation}
+    C_{m \times n} = A_{m \times k} \cdot B_{k \times n}, \quad \text{其中 } C_{i,j} = \sum_{r=1}^{k} A_{i,r} B_{r,j}
+\end{equation}
+观察式（1）不难发现一个关键结构特征：结果矩阵 $C$ 中任意两个不同位置的元素 $C_{i,j}$ 与 $C_{p,q}$ 在计算上彼此独立，不存在前后因果依赖，也不包含复杂的条件跳转逻辑。
+
+这一计算特征直接决定了硬件体系结构的演化方向。从计算系统思维来看，芯片晶体管预算与功耗上限是有限的，硬件架构师（Architect）必须在“控制灵活性”与“数据吞吐率”之间做出系统性的权衡（Trade-off）：
+\begin{itemize}[leftmargin=2em, itemsep=0.2em, topsep=0.3em]
+    \item \textbf{通用中央处理器（CPU，低延迟与强控制导向）：}作为“通用计算系统”的核心，CPU 需要应对操作系统调度、事务处理等充满条件跳转与随机访存的串行计算过程。为此，CPU 将大量芯片面积用于复杂的控制单元（如分支预测、乱序执行、多级异常中断处理）和大容量高速缓存（Cache），而真正执行算术逻辑运算的部件（ALU）数量较少。面对千亿次同质化的乘加操作，CPU 犹如“让几位博学的教授逐题手算海量四则运算”，难以发挥并发优势。
+    \item \textbf{图形与张量加速器（GPU/TPU/NPU，高吞吐与大规模并行导向）：}以 GPU 以及课程中提及的谷歌张量处理器（TPU）、寒武纪神经网络处理器为代表的“专用加速器”\cite{xu2013,hennessy2019}，大幅精简了复杂的分支控制逻辑，转而在芯片上密集排布成千上万个精简计算核心与矩阵张量单元（Tensor Cores）。借助单指令多线程（SIMT）控制抽象，一条控制指令即可驱动成百上千个数据通道同步完成乘累加运算。
+\end{itemize}
+
+值得注意的是，GPU 的崛起并非对 CPU 的彻底取代，而是计算系统\textbf{模块化与分工协作}的典范。在现代 AI 服务器中，CPU 依托通用性负责操作系统管理、I/O 设备驱动、网络协议处理与任务派发；GPU 则通过高速总线接口接收规范化的张量计算指令，专注执行高密度数值运算。这种“规范（Specification）与实现（Implementation）分离”的异构架构，正是计算系统抽象化与模块化的生动体现。
+
+\section{当“算得快”撞上高墙：后摩尔时代的瓶颈与阿姆达尔定律}
+
+既然 GPU 提供了强大的并行计算能力，我们是否只需不断制造更多、更快的芯片，就能一劳永逸地满足大模型发展需求？现实给出的答案是否定的。随着半导体工艺逼近原子尺度的物理极限，摩尔定律显著放缓，芯片登纳德缩放定律（Dennard Scaling）失效，单芯片面临严峻的“功耗墙”\cite{hennessy2019}。更为致命的制约，则来自冯·诺依曼体系结构固有的\textbf{“冯·诺依曼瓶颈”（即“内存墙”，Memory Wall）}。
+
+任何真实计算系统都包含“处理（算）、存储（存）、互连通信（传）”三大环节\cite{xu2013}。在大语言模型与用户交互的“自回归逐词生成（Decode）”阶段，模型必须根据上文逐个生成下一个词元——生成第 $t$ 个词之后，才能将其作为输入去生成第 $t+1$ 个词。这意味着，每向屏幕输出一个汉字或英文单词，系统都必须将存储在片外高带宽显存（DRAM/HBM）中的全部模型权重（以半精度浮点数存放的 700 亿参数模型为例，体积高达约 $140\text{ GB}$）完整读取并搬运至片上运算器一次。
+
+\begin{figure}[htbp]
+    \centering
+    \resizebox{0.97\textwidth}{!}{%
+    \begin{tikzpicture}[
+        box/.style={draw, rounded corners=3pt, minimum height=1.2cm, inner xsep=6pt, align=center, font=\small},
+        fastbox/.style={box, fill=gray!10, minimum width=2.9cm},
+        membox/.style={box, fill=gray!5, minimum width=3.2cm},
+        alubox/.style={box, fill=gray!10, minimum width=3.1cm},
+        arrow/.style={-{Stealth[length=2.3mm]}, thick}
+    ]
+        \node[membox] (hbm) {\textbf{片外显存 (DRAM/HBM)}\\容量大 (数十至百 GB)\\访存带宽受限（慢）};
+        \node[fastbox, right=2.4cm of hbm] (sram) {\textbf{片上缓存 (SRAM)}\\容量小 (数十 MB)\\读写极快};
+        \node[alubox, right=1.9cm of sram] (alu) {\textbf{并行张量核心 (ALU)}\\算力极强 (数百 TFLOPS)\\常因等待数据而空转};
+
+        \draw[arrow, line width=1.1pt] ([yshift=5pt]hbm.east) -- node[above, font=\footnotesize] {权重搬运瓶颈 $f$} ([yshift=5pt]sram.west);
+        \draw[arrow, line width=1.1pt] ([yshift=-5pt]sram.west) -- node[below, font=\footnotesize] {中间结果写回} ([yshift=-5pt]hbm.east);
+
+        \draw[arrow, line width=2.1pt] ([yshift=5pt]sram.east) -- node[above, font=\footnotesize] {高速喂数} ([yshift=5pt]alu.west);
+        \draw[arrow, line width=2.1pt] ([yshift=-5pt]alu.west) -- node[below, font=\footnotesize] {高速写回} ([yshift=-5pt]sram.east);
+    \end{tikzpicture}%
+    }
+    \caption{计算系统存储层次结构与大模型推理中的“冯·诺依曼瓶颈”示意图}
+    \label{fig:memory_wall}
+\end{figure}
+
+如图~\ref{fig:memory_wall} 所示，过去二十年间，芯片峰值浮点算力的增长速度远超存储器带宽的增长速度。在大模型推理时，数据从显存搬运到计算核心的时间，往往是实际乘法运算时间的数十倍以上，导致昂贵的并行运算单元大部分时钟周期处于“算力饥饿”的空转等待状态。我们可以运用课程讲授的系统性能核心规律——\textbf{阿姆达尔定律（Amdahl's Law）}\cite{amdahl1967,xu2013}对此作定量剖析。设一个计算任务中受限于显存数据搬运等无法被并行算力加速的瓶颈比例为 $f$（$0 < f < 1$），可随计算核心扩展而加速的计算比例为 $1-f$，计算单元性能提升倍数为 $p$，则系统整体加速比 $S$ 满足：
+\begin{equation}
+    S = \frac{1}{\dfrac{1-f}{p} + f} \;\xrightarrow{\;p \to \infty\;}\; \frac{1}{f}
+\end{equation}
+式（2）深刻地揭示了一个系统铁律：假设某推理阶段访存等待开销占比高达 $f = 0.8$，即便我们将芯片算力 $p$ 提升一千倍乃至无穷大，整个系统的实际运行速度最多也只能提升至原来的 $1 / 0.8 = 1.25$ 倍！这从理论上宣告了单纯追求硬件“算得快”的局限性：若不设法削减系统瓶颈 $f$ 与冗余计算复杂度，盲目堆砌算力终将陷入事倍功半的泥潭。
+
+\section{从“算得妙”到“算得爽”：算法思维与系统思维的协同破局}
+
+面对物理高墙与阿姆达尔定律的约束，当代计算机科学家并未被动等待新型物理器件，而是充分发挥计算思维的创造力，从数据表示、算法构造与系统架构三个层面展开跨层协同设计（Co-design），将研究重心转向“算得妙”与“算得爽”。
+
+\subsection{信息表示的近似抽象：低比特量化为“存”与“传”减负}
+
+在《计算机导论》关于数字符号表示的讨论中，我们知道有穷的二进制数位组合无法精确表达连续无穷的实数，因此计算机发明了由符号位、阶码（幂数）与尾数（有效数）组成的 IEEE 754 浮点数标准，通过\textbf{近似表达}在表示范围与精度之间取得平衡\cite{xu2013}。
+
+传统科学计算通常采用 64 位双精度（FP64）或 32 位单精度（FP32）浮点数以确保严苛的数值精度。但研究发现，深度神经网络作为概率统计模型，对微小的数值舍入噪声具有天然的鲁棒性。于是，研究者提出\textbf{模型量化（Quantization）}技术：通过线性或非线性映射，将原本占 32 比特或 16 比特的浮点权重压缩为 8 比特整数（INT8）乃至 4 比特整数（INT4）。这一看似简单的编码抽象变革带来了显著的系统收益：在几乎不损害模型生成质量（保持“算得对”）的前提下，模型体积与每次推理所需搬运的数据量直接缩减为原来的 $1/4$ 至 $1/8$，不仅大幅降低了显存容量门槛，更直接成倍压缩了阿姆达尔定律中的访存瓶颈占比 $f$。
+
+\subsection{化整为零的分治与稀疏思维：混合专家架构为“算”降维}
+
+算法思维的核心魅力在于“构造性”与“复杂度优化”——正如课程第五讲所演示的，面对排序问题，快速排序利用分治思想将冒泡排序的 $O(n^2)$ 复杂度降至平均 $O(n \log n)$；面对大整数乘法，Karatsuba 算法通过代数重组减少递归子问题个数，将复杂度从 $O(n^2)$ 降至 $O(n^{\log_2 3}) \approx O(n^{1.59})$\cite{xu2013}。这种“减少不必要基本操作”的思想在大模型架构创新中催生了\textbf{稀疏混合专家模型（Mixture of Experts, MoE）}\cite{shazeer2017}。
+
+早期稠密（Dense）大模型存在一个明显的效率悖论：无论用户询问简单的日常常识还是高深的数学定理，模型都必须无差别地激活全部数千亿参数参与矩阵运算。MoE 架构引入了模块化与分治思想，将庞大的前馈网络拆分为数十个各有所长的“专家子模块（Experts）”，并设置一个轻量级的门控路由网络（Router）。当输入词元到来时，路由器动态评估其特征，每次仅精准唤醒最相关的 2 至 8 个专家模块参与计算（例如总参数量高达 6710 亿的 DeepSeek-V3 模型，单次推理实际仅激活约 370 亿参数）。借此，模型以小模型的运算复杂度获得了超大模型的知识容量，堪称大模型时代“算得妙”的典范。
+
+\subsection{存储局部性与集群流水线：跨层协同让计算过程“算得爽”}
+
+除了减少数据位宽与计算总量，计算系统思维还追求计算过程在多层次硬件间的\textbf{“无缝衔接”}，其核心在于消除模块间的等待缝隙：
+
+其一，在\textbf{芯片内部存储层次}上，课程第七讲介绍了由六晶体管构成的静态随机存储器（SRAM，片上缓存，速度快但容量仅数十 MB）与基于电容的动态随机存储器（DRAM，片外显存，容量大但速度慢）。标准注意力算法在计算过程中会产生大小为序列长度平方 $O(N^2)$ 的庞大中间矩阵，并反复在慢速显存与片上单元之间读写。Dao 等人提出的 \textbf{FlashAttention}\cite{dao2022} 堪称“算法感知硬件”的代表作：它利用矩阵分块（Tiling）与在线归一化技巧重构了计算顺序，将小块数据加载进高速 SRAM 后一次性完成全部注意力子步骤，彻底省去了庞大中间矩阵向慢速显存的往返读写，使注意力计算获得数倍实测加速。
+
+其二，在\textbf{跨节点机群（Cluster）网络}上，当单个服务器节点无法容纳超大规模模型时，计算过程便延伸至由数千张加速卡通过高速交换网络组成的分布式机群\cite{xu2013}。此时，课程第九讲讨论的网络拓扑（带宽、直径、连通性）与第七讲介绍的\textbf{扬雄周期原理（流水线思想）}发挥了关键作用。正如处理器指令流水线将“取指、译码、执行、写回”在时钟周期上重叠执行以提高吞吐率，现代分布式大模型系统采用张量并行与流水线并行（Pipeline Parallelism），将“当前微批次的矩阵运算”与“下一微批次跨节点网络通信”在时间轴上精密重叠（Overlap），从而将网络传输延迟隐藏在计算周期背后，实现了“传、算、存”在大规模系统中的流畅衔接。
+
+\begin{table}[htbp]
+    \centering
+    \caption{大模型系统核心破局技术与《计算机导论》计算思维体系的映射关系}
+    \label{tab:mapping}
+    \small
+    \begin{tabular}{>{\raggedright\arraybackslash\bfseries}p{2.9cm} >{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}p{4.1cm} >{\raggedright\arraybackslash}p{3.9cm}}
+        \toprule
+        技术范式 & \textbf{针对的系统痛点} & \textbf{核心破局机制} & \textbf{对应的课程计算思维要素} \\
+        \midrule
+        异构并行加速\newline (GPU / TPU) & 串行 CPU 算术单元少，矩阵吞吐率低 & 精简控制流，用海量计算核心并行执行独立乘加 & 专用系统权衡、自动执行（“算得快”）、模块化分工 \\
+        \addlinespace[4pt]
+        低比特模型量化\newline (INT8 / INT4) & 权重体积庞大，显存带宽受限（$f$ 过大） & 用低位宽整数近似表达高精度浮点数，缩减搬运体积 & 有穷数字符号近似表示、数据抽象、“算得对”与效率权衡 \\
+        \addlinespace[4pt]
+        混合专家架构\newline (MoE 稀疏激活) & 稠密模型全量激活导致算力消耗随规模剧增 & 将网络分解为专家模块，按需路由激活少数子网 & 分治策略、模块化分解、降低时间复杂度（“算得妙”） \\
+        \addlinespace[4pt]
+        FlashAttention 与机群流水线 & 频繁读写慢速显存与跨节点网络通信停顿 & 片上 SRAM 分块复用；计算与网络通信周期重叠 & 存储层次局部性、扬雄周期原理、网络拓扑（“算得爽”） \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+表~\ref{tab:mapping} 系统梳理了上述四大技术路线与本课程核心概念的内在联系。可以看到，前沿人工智能系统的每一次重大工程突破，几乎都能在计算机科学最基础的抽象原理中找到思想源头。
+
+\section{结语：计算思维赋予学科跨越周期的生命力}
+
+纵观大语言模型背后的算力演进史，我们清晰地看到了一条螺旋上升的脉络：为了解答人工智能的“图灵问题”，人们首先依靠异构并行硬件实现了“算得快”；当硬件狂飙撞上后摩尔时代物理极限与阿姆达尔定律揭示的“内存墙”后，计算机科学家并未止步，而是回归信息编码、算法复杂度、存储层次与分布式网络的本源，通过量化近似、稀疏分治、IO 感知计算与集群流水线协同，开辟出一条软硬一体“算得妙”与“算得爽”的新路径。
+
+通过一学期《计算机导论》的学习，我愈发深刻地体会到：具体的半导体工艺、热门的编程语言乃至风靡一时的神经网络结构，或许每隔数年便会经历一轮更新换代；但隐藏在技术浪潮之下——诸如二进制近似编码的智慧、化繁为简的分治思想、以阿姆达尔定律审视系统瓶颈的全局视野，以及通过“抽象化、模块化、无缝衔接”驾驭庞大复杂系统的设计哲学——却是历久弥新的。这种跨越硬件与时代周期的计算思维，正是计算机科学最深邃的美感所在，也将成为我们未来探索更广阔交叉学科前沿的坚实基石。
+
+\vspace{0.3em}
+\begin{thebibliography}{9}
+\small
+\setlength{\itemsep}{0.15em}
+\bibitem{xu2013} 徐志伟, 孙晓明. 计算机科学导论[M]. 北京: 清华大学出版社, 2013.
+\bibitem{wing2006} Wing J M. Computational thinking[J]. \textit{Communications of the ACM}, 2006, 49(3): 33-35.
+\bibitem{chen2013} 陈国良, 董荣胜. 计算思维的表述体系[J]. 中国大学教学, 2013(12): 4-8.
+\bibitem{amdahl1967} Amdahl G M. Validity of the single processor approach to achieving large scale computing capabilities[C]// \textit{Proceedings of the AFIPS Spring Joint Computer Conference}, 1967: 483-485.
+\bibitem{hennessy2019} Hennessy J L, Patterson D A. A new golden age for computer architecture[J]. \textit{Communications of the ACM}, 2019, 62(2): 48-60.
+\bibitem{vaswani2017} Vaswani A, Shazeer N, Parmar N, et al. Attention is all you need[C]// \textit{Advances in Neural Information Processing Systems (NeurIPS)}, 2017, 30: 5998-6008.
+\bibitem{shazeer2017} Shazeer N, Mirhoseini A, Maziarz K, et al. Outrageously large neural networks: The sparsely-gated mixture-of-experts layer[C]// \textit{International Conference on Learning Representations (ICLR)}, 2017.
+\bibitem{dao2022} Dao T, Fu D Y, Ermon S, et al. FlashAttention: Fast and memory-efficient exact attention with IO-awareness[C]// \textit{Advances in Neural Information Processing Systems (NeurIPS)}, 2022, 35: 16344-16359.
+\end{thebibliography}
+
+\vspace{0.4em}
+\noindent\rule{\textwidth}{0.4pt}
+\vspace{-0.8em}
+\section*{AI 工具辅助完成情况说明}
+{\small
+遵照课程报告规范要求，特此注明本报告撰写过程中人工智能工具的辅助使用情况：在完成本报告时，作者借助生成式人工智能助手（Antigravity / Gemini）进行了前期选题头脑风暴、大模型底层系统优化相关文献（如 FlashAttention、MoE 架构等）的背景梳理、论文大纲讨论以及 \LaTeX{} 公式图表排版代码的辅助编写与文字润色。报告的核心选题方向确定、与《计算机导论》课堂讲授内容（三大基本问题、计算思维十种理解、阿姆达尔定律等）的结合构思、全文内容审校及学术事实核验均由作者本人把关确认。
+}
+
+\end{document}
